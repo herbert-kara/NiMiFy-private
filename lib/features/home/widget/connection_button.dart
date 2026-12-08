@@ -113,7 +113,8 @@ class ConnectionButton extends HookConsumerWidget {
         // the logo's own blue while the connection is on its way
         _Look.connecting || _Look.waiting || _Look.hotReloading || _Look.disconnecting => const Color(0xFF455FE9),
         _ => buttonTheme.idleColor!,
-      },    const buttonTheme = ConnectionButtonTheme.light;
+      };
+    const buttonTheme = ConnectionButtonTheme.light;
     // mirror the status color to the home background glow; without this the
     // background never leaves its idle look (the v5.3.0 merge dropped the writer).
     WidgetsBinding.instance.addPostFrameCallback((_) {
