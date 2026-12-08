@@ -103,6 +103,7 @@ class ConnectionButton extends HookConsumerWidget {
     final degraded = look == _Look.connected && (health?.degraded ?? false);
     final hopPending = look == _Look.connected && (health?.hopPending ?? false);
 
+    const buttonTheme = ConnectionButtonTheme.light;
     final buttonColor = switch (look) {
         _Look.connected when degraded => _degradedColor,
         // the traffic waits for the chain hop: still on its way
@@ -114,7 +115,6 @@ class ConnectionButton extends HookConsumerWidget {
         _Look.connecting || _Look.waiting || _Look.hotReloading || _Look.disconnecting => const Color(0xFF455FE9),
         _ => buttonTheme.idleColor!,
       };
-    const buttonTheme = ConnectionButtonTheme.light;
     // mirror the status color to the home background glow; without this the
     // background never leaves its idle look (the v5.3.0 merge dropped the writer).
     WidgetsBinding.instance.addPostFrameCallback((_) {
