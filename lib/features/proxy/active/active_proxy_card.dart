@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:gap/gap.dart';
@@ -10,6 +9,7 @@ import 'package:hiddify/core/localization/translations.dart';
 import 'package:hiddify/core/router/dialog/dialog_notifier.dart';
 import 'package:hiddify/core/theme/theme_extensions.dart';
 import 'package:hiddify/core/widget/adaptive_menu.dart';
+import 'package:hiddify/core/widget/ambient_motion.dart';
 import 'package:hiddify/core/widget/unique_keys_layout.dart';
 import 'package:hiddify/features/chain/model/chain_enum.dart';
 import 'package:hiddify/features/chain/overview/chain_mode_icon.dart';
@@ -25,6 +25,7 @@ import 'package:hiddify/hiddifycore/generated/v2/hcore/hcore.pb.dart';
 import 'package:hiddify/singbox/model/singbox_config_enum.dart';
 import 'package:hiddify/utils/custom_loggers.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 class ActiveProxyFooter extends HookConsumerWidget with InfraLogger {
   const ActiveProxyFooter({super.key});
@@ -36,7 +37,7 @@ class ActiveProxyFooter extends HookConsumerWidget with InfraLogger {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final connectionState = ref.watch(
-      connectionNotifierProvider.select((value) => value.valueOrNull ?? const Disconnected()),
+      connectionNotifierProvider.select((value) => value.value ?? const Disconnected()),
     );
 
     final activeCard = ref.watch(activeProxyCardProvider);
@@ -252,15 +253,15 @@ class _Alternating extends HookWidget {
   Widget build(BuildContext context) {
     final showFirst = useState(true);
     useEffect(() {
-      final timer = Timer.periodic(_period, (_) => showFirst.value = !showFirst.value);
+      final timer = Timer.periodic(_period, (_) {
+        if (appSeen.value) showFirst.value = !showFirst.value;
+      });
       return timer.cancel;
     }, const []);
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 400),
-      layoutBuilder: (current, previous) => Stack(
-        alignment: AlignmentDirectional.centerStart,
-        children: [...previous, ?current],
-      ),
+      layoutBuilder: (current, previous) =>
+          Stack(alignment: AlignmentDirectional.centerStart, children: [...previous, ?current]),
       child: KeyedSubtree(key: ValueKey(showFirst.value), child: showFirst.value ? first : second),
     );
   }
@@ -271,6 +272,46 @@ TextStyle? _nameStyle(BuildContext context, StepStatus status) => Theme.of(conte
   // a step that waits for the one before it is dimmed
   color: Theme.of(context).colorScheme.onSurface.withValues(alpha: status == StepStatus.waiting ? .45 : 1),
 );
+
+// ---------- the speed of the proxy in use ----------
+
+/// How fast the proxy in use uploads and downloads: a tap measures the upload, a long press the
+/// download. A speed from an earlier run is never shown here, and a fresh one only for [_shownFor]
+/// after its test ends; the gauge then shows again.
+class _SpeedChip extends HookConsumerWidget {
+  const _SpeedChip(this.server, {super.key});
+  final OutboundInfo server;
+
+  static const _shownFor = Duration(seconds: 20);
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final busy = server.uploadTesting || server.downloadTesting;
+    // a result shows only once this card saw its test run
+    final shown = useState(false);
+    final wasBusy = useRef(false);
+    useEffect(() {
+      Timer? timer;
+      if (busy) {
+        shown.value = true;
+      } else if (wasBusy.value) {
+        timer = Timer(_shownFor, () => shown.value = false);
+      }
+      wasBusy.value = busy;
+      return timer?.cancel;
+    }, [busy]);
+    int fresh(int value, bool cached) => shown.value && !cached ? value : 0;
+    final notifier = ref.read(activeProxyNotifierProvider.notifier);
+    return UploadSpeedChip(
+      speed: fresh(server.uploadSpeed.toInt(), server.uploadSpeedCached),
+      testing: server.uploadTesting,
+      onTest: notifier.uploadTest,
+      downloadSpeed: fresh(server.downloadSpeed.toInt(), server.downloadSpeedCached),
+      downloadTesting: server.downloadTesting,
+      onDownloadTest: notifier.downloadTest,
+    );
+  }
+}
 
 // ---------- the proxy row: how the server was picked, its name, IP and protocol ----------
 
@@ -297,18 +338,7 @@ class _ProxyRow extends ConsumerWidget {
       onTap: () => context.goNamed('proxies'),
       // how fast the proxy in use uploads and downloads: a tap measures the upload, a long press the
       // download
-      end: connected
-          ? UploadSpeedChip(
-              speed: server.uploadSpeed.toInt(),
-              testing: server.uploadTesting,
-              cached: server.uploadSpeedCached,
-              onTest: () => ref.read(activeProxyNotifierProvider.notifier).uploadTest(),
-              downloadSpeed: server.downloadSpeed.toInt(),
-              downloadTesting: server.downloadTesting,
-              downloadCached: server.downloadSpeedCached,
-              onDownloadTest: () => ref.read(activeProxyNotifierProvider.notifier).downloadTest(),
-            )
-          : null,
+      end: connected ? _SpeedChip(server, key: ValueKey(server.tag)) : null,
       flag: InkWell(
         onTap: () async {
           await urlTest();
@@ -338,7 +368,14 @@ class _ProxyRow extends ConsumerWidget {
                     color: s.primary,
                   ),
                   const Gap(2),
-                  Text(group, style: theme.textTheme.labelMedium?.copyWith(color: s.primary, letterSpacing: .3)),
+                  // fastest is a goal too: its name is the goal button, so the card can leave it
+                  if (group == lowestGroupTag)
+                    const _StrategyChip(lowest: true)
+                  else
+                    Text(
+                      groupDisplayName(group, t),
+                      style: theme.textTheme.labelMedium?.copyWith(color: s.primary, letterSpacing: .3),
+                    ),
                   Text('  ·  ', style: theme.textTheme.labelMedium?.copyWith(color: s.outline)),
                   Flexible(
                     child: group == balanceGroupTag
@@ -710,25 +747,29 @@ class _RailPainter extends CustomPainter {
       old.next != next || old.track != track || old.dash != dash || old.green != green || old.error != error;
 }
 
-/// Balance's strategy as a small button; its menu switches the strategy.
+/// The auto select goal of the lowest or balance group, as a small button; its menu switches the
+/// goal, and moves the main group between the lowest and balance groups (#2522).
 class _StrategyChip extends ConsumerWidget {
-  const _StrategyChip();
+  const _StrategyChip({this.lowest = false});
+
+  /// On the lowest group, which is always fastest, whatever the balance group would do.
+  final bool lowest;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = ref.watch(translationsProvider).requireValue;
     final theme = Theme.of(context);
     final s = theme.colorScheme;
-    final current = ref.watch(ConfigOptions.balancerStrategy);
+    final current = lowest ? DefaultProxy.lowest : ref.watch(ConfigOptions.defaultProxy).balanceGroupMode;
     return Align(
       alignment: AlignmentDirectional.centerStart,
       child: AdaptiveMenu(
         items: [
-          for (final strategy in BalancerStrategy.values)
+          for (final mode in DefaultProxy.values)
             AdaptiveMenuItem(
-              title: strategy.present(t),
-              leadingIcon: Icon(strategy == current ? Icons.check_rounded : null, size: 18),
-              onTap: () => ref.read(ConfigOptions.balancerStrategy.notifier).update(strategy),
+              title: mode.present(t),
+              leadingIcon: Icon(mode == current ? Icons.check_rounded : null, size: 18),
+              onTap: () => ref.read(mainOutboundsNotifierProvider.notifier).chooseAutoMode(mode),
             ),
         ],
         builder: (context, toggleVisibility, _) => Material(
@@ -778,21 +819,29 @@ class _Bone extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = Theme.of(context).colorScheme;
-    return RepaintBoundary(
-      // both loops repaint the bone alone, not the card round it
-      child:
-          Container(
-                width: width,
-                height: height,
-                decoration: BoxDecoration(
-                  color: s.onSurface.withValues(alpha: .12),
-                  borderRadius: BorderRadius.circular(radius),
-                ),
-              )
-              .animate(onPlay: (c) => c.repeat())
-              .shimmer(duration: 1300.ms, color: s.primary.withValues(alpha: .45), angle: .6)
-              .animate(onPlay: (c) => c.repeat(reverse: true))
-              .fade(begin: .55, end: 1, duration: 900.ms, curve: Curves.easeInOut),
+    final bone = Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(color: s.onSurface.withValues(alpha: .12), borderRadius: BorderRadius.circular(radius)),
+    );
+    // on the ambient clock: a lookup that never answers keeps it for a long time
+    return AmbientLoop(
+      period: 1300.ms,
+      still: (_) => bone,
+      // the loop repaints the bone alone, not the card round it
+      builder: (context, phase) => RepaintBoundary(
+        child: ValueListenableBuilder<double>(
+          valueListenable: phase,
+          // it fades in and out every 1.8 s, under the sweep every 1.3 s
+          builder: (context, _, child) {
+            final breath = AmbientClock.now % 1.8 / 1.8;
+            return Opacity(opacity: .55 + .45 * Curves.easeInOut.transform(1 - (2 * breath - 1).abs()), child: child);
+          },
+          child: bone
+              .animate(adapter: ValueNotifierAdapter(phase))
+              .shimmer(duration: 1300.ms, color: s.primary.withValues(alpha: .45), angle: .6),
+        ),
+      ),
     );
   }
 }
@@ -993,13 +1042,13 @@ class _FinalIpSwapState extends ConsumerState<_FinalIpSwap> {
 //         child: Column(
 //           children: [
 //             _InfoProp(
-//               icon: FluentIcons.arrow_bidirectional_up_down_20_regular,
+//               icon: Icons.swap_vert_rounded,
 //               text: (stats?.downlinkTotal ?? 0).size(),
 //               semanticLabel: t.stats.totalTransferred,
 //             ),
 //             const Gap(8),
 //             _InfoProp(
-//               icon: FluentIcons.arrow_download_20_regular,
+//               icon: Icons.vertical_align_bottom_rounded,
 //               text: (stats?.downlink ?? 0).speed(),
 //               semanticLabel: t.stats.speed,
 //             ),

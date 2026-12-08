@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:gap/gap.dart';
 import 'package:go_router/go_router.dart';
@@ -16,6 +15,7 @@ import 'package:hiddify/features/route_rules/widget/setting_text.dart';
 import 'package:hiddify/hiddifycore/generated/v2/config/route_rule.pb.dart';
 import 'package:hiddify/utils/utils.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:protobuf/protobuf.dart';
 import 'package:recase/recase.dart';
 
@@ -29,7 +29,7 @@ class RulePage extends HookConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = ref.watch(translationsProvider).requireValue;
-    final isRuleEdited = ref.watch(IsRuleEditedProvider(ruleListOrder));
+    final isRuleEdited = ref.watch(isRuleEditedProvider(ruleListOrder));
     // a built-in rule is shown as it is: its content comes from the app, so nothing here can be changed
     final readOnly = BuiltinRule.of(ref.watch(ruleNotifierProvider(ruleListOrder))) != null;
     // a tap on a read-only rule shakes a red "cannot be changed" notice in under the bar
@@ -350,14 +350,20 @@ class _LockedNotice extends HookWidget {
       if (visible) controller.forward(from: 0);
       return null;
     }, [shake, visible]);
-    final offset = useAnimation(
-      TweenSequence<double>([
-        TweenSequenceItem(tween: Tween(begin: 0, end: -8), weight: 1),
-        TweenSequenceItem(tween: Tween(begin: -8, end: 8), weight: 2),
-        TweenSequenceItem(tween: Tween(begin: 8, end: -4), weight: 2),
-        TweenSequenceItem(tween: Tween(begin: -4, end: 0), weight: 1),
-      ]).animate(CurvedAnimation(parent: controller, curve: Curves.easeOut)),
+    // made once: useAnimation rebuilds on every frame of the shake, and a CurvedAnimation made in
+    // build listens to the controller until it is disposed, one more on every frame
+    final shakeAnimation = useMemoized(
+      () => controller.drive(
+        TweenSequence<double>([
+          TweenSequenceItem(tween: Tween(begin: 0, end: -8), weight: 1),
+          TweenSequenceItem(tween: Tween(begin: -8, end: 8), weight: 2),
+          TweenSequenceItem(tween: Tween(begin: 8, end: -4), weight: 2),
+          TweenSequenceItem(tween: Tween(begin: -4, end: 0), weight: 1),
+        ]).chain(CurveTween(curve: Curves.easeOut)),
+      ),
+      [controller],
     );
+    final offset = useAnimation(shakeAnimation);
     return AnimatedSize(
       duration: const Duration(milliseconds: 200),
       child: AnimatedOpacity(

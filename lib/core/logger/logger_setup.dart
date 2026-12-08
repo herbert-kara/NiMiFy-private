@@ -16,10 +16,17 @@ import 'package:hiddify/core/logger/ring/log_ring.dart';
 import 'package:hiddify/core/logger/sinks/file_sink.dart';
 import 'package:logging/logging.dart';
 
-/// one place that turns a record into one line of text
+/// One place that turns a record into one line of text.
+///
+/// The error goes on the line too: "failed to update profile" alone says that
+/// something failed but not what, and the shared logs and reports are read from
+/// these lines. It is left out when the message already quotes it.
 String formatRecord(LogRecord r) {
   final time = r.time.toIso8601String().split('T')[1];
-  return '$time [${r.level.shortName.toUpperCase()}] [${r.loggerName}] ${messageOf(r)}';
+  final line = '$time [${r.level.shortName.toUpperCase()}] [${r.loggerName}] ${messageOf(r)}';
+  final error = r.error?.toString().replaceAll('\n', ' ').trim();
+  if (error == null || error.isEmpty || r.message.contains(error)) return line;
+  return '$line: $error';
 }
 
 /// The message, with the origin appended when the record carries a stack.
@@ -80,8 +87,7 @@ int errorFrames = 4;
 /// than at whoever called it.
 const _loggerInternals = 'package:hiddify/core/logger/';
 
-bool _isOurs(String frame) =>
-    frame.contains(ownPackagePrefix) && !frame.contains(_loggerInternals);
+bool _isOurs(String frame) => frame.contains(ownPackagePrefix) && !frame.contains(_loggerInternals);
 
 /// Turns the first frame from our own code into `Class.method (file.dart:line)`.
 ///
@@ -126,12 +132,7 @@ String? originOf(StackTrace? stack) {
 StackTrace? _ownFrames(StackTrace? stack) {
   if (stack == null) return null;
 
-  final mine = stack
-      .toString()
-      .split('\n')
-      .where(_isOurs)
-      .take(errorFrames)
-      .toList();
+  final mine = stack.toString().split('\n').where(_isOurs).take(errorFrames).toList();
 
   if (mine.isEmpty) return null;
   return StackTrace.fromString(mine.join('\n'));
@@ -195,8 +196,7 @@ void _toRing(LogRecord r) => logRing.add(r);
 /// A phone in release keeps no log file — writing one continuously costs
 /// storage nobody reads. The history is in memory anyway, so it is written out
 /// only when the user actually asks to share it.
-Future<void> exportLogRing(String path) =>
-    writeLinesToFile(path, logRing.records.map(formatRecord));
+Future<void> exportLogRing(String path) => writeLinesToFile(path, logRing.records.map(formatRecord));
 
 // ------------------------------------------------ handles we may cancel later
 

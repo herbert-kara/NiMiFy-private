@@ -78,13 +78,22 @@ open class ExtensionProvider: NEPacketTunnelProvider {
         setupOptions.debug = false
         setupOptions.mode = useMtls ? 2 : 4 // GRPC_BACKGROUND or GRPC_BACKGROUND_INSECURE
         setupOptions.fixAndroidStack = false
+        // names the build in the core's OOM reports, as sing-box for Apple does
+        setupOptions.appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        setupOptions.appMarketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         var setupError: NSError?
         MobileSetup(setupOptions, platformInterface, &setupError)
         if let setupError {
             throw startupError("(packet-tunnel) error: setup service: \(setupError.localizedDescription)")
         }
+        // The core tells the tunnel when it stops by itself (a start, stop or reload that failed):
+        // only the app saw that before, and with the app closed (an on-demand start, the Settings
+        // switch) the tunnel stayed up, taking the device's traffic with no core behind it.
+        MobileSetCoreStoppedListener(CoreStoppedListener(self))
         // iOS ends a packet tunnel that outgrows its memory budget, so the limit is always on here,
-        // whatever the app's setting; the core turns it on at every start as well (hcore start.go)
+        // whatever the app's setting; the core turns it on at every start as well (hcore start.go).
+        // Setup runs the OOM killer here, as sing-box for Apple does, and the limit is the one it
+        // derives from the extension's 50 MB (hcore oom.go).
         LibboxSetMemoryLimit(true)
 
         // The app passes options; the system passes none, and no app is there to start the core.
@@ -102,6 +111,7 @@ open class ExtensionProvider: NEPacketTunnelProvider {
     }
 
     private func createRequiredDirectories() throws {
+        FilePath.prepareWorkingDirectory()
         for directory in [FilePath.sharedDirectory, FilePath.workingDirectory, FilePath.cacheDirectory] {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: nil)
         }
@@ -134,6 +144,7 @@ open class ExtensionProvider: NEPacketTunnelProvider {
     }
 
     func stopService() {
+        MobileSetCoreStoppedListener(nil) // the tunnel's own close is not a stop to report
         MobileClose(2) // GRPC_BACKGROUND (mTLS)
         MobileClose(4) // GRPC_BACKGROUND_INSECURE
         platformInterface?.reset()
@@ -166,5 +177,19 @@ open class ExtensionProvider: NEPacketTunnelProvider {
 
     override open func wake() {
         MobileWake()
+    }
+}
+
+/// Ends the tunnel when its core stops by itself, with the core's reason (see startTunnel).
+private final class CoreStoppedListener: NSObject, MobileCoreStoppedListenerProtocol {
+    private weak var provider: ExtensionProvider?
+
+    init(_ provider: ExtensionProvider) {
+        self.provider = provider
+    }
+
+    func onCoreStopped(_ messageType: Int32, message: String?) {
+        let reason = message.flatMap { $0.isEmpty ? nil : $0 } ?? "the core stopped (\(messageType))"
+        provider?.writeFatalError("the core stopped by itself: \(reason)")
     }
 }

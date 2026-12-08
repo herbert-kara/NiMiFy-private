@@ -1,5 +1,4 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import 'package:hiddify/core/logger/ring/log_ring.dart';
 import 'package:hiddify/core/model/region.dart';
 import 'package:hiddify/core/preferences/actions_at_closing.dart';
@@ -10,6 +9,7 @@ import 'package:hiddify/features/window/notifier/window_notifier.dart';
 import 'package:hiddify/utils/platform_utils.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:logging/logging.dart';
+import 'package:material_ui/material_ui.dart';
 
 bool _debugIntroPage = false;
 
@@ -42,6 +42,10 @@ abstract class Preferences {
     false,
   );
 
+  // Set when the user picks an auto mode, until the main group is moved to the mode's group: the
+  // core keeps the main group's last pick over the mode, also across a restart (#2522).
+  static final autoModeSelectPending = PreferencesNotifier.create<bool, bool>("auto_mode_select_pending", false);
+
   static final includeApps = PreferencesNotifier.create<List<String>, List<String>>(
     "per_app_proxy_include_list",
     <String>[],
@@ -54,8 +58,15 @@ abstract class Preferences {
 
   static final windowMaximized = PreferencesNotifier.create<bool, bool>("window_maximized", false);
 
+  /// Whether the proxy list shows the sleeping proxies keep top leaves at rest: open at first, then as the
+  /// user left it.
+  static final showSleepingProxies = PreferencesNotifier.create<bool, bool>("show_sleeping_proxies", true);
+
   /// The newest crash report the user was offered, by name, so each crash is offered once.
   static final lastSeenCrashReport = PreferencesNotifier.create<String, String>("last_seen_crash_report", "");
+
+  /// The app version that last looked at the crash reports: a crash from an older version is dropped.
+  static final crashReportsVersion = PreferencesNotifier.create<String, String>("crash_reports_version", "");
 
   static final windowPosition = PreferencesNotifier.create<Offset?, String?>(
     "window_position",
@@ -85,8 +96,9 @@ abstract class Preferences {
 
   static final disableMemoryLimit = PreferencesNotifier.create<bool, bool>(
     "disable_memory_limit",
-    // disable memory limit on desktop by default
-    PlatformUtils.isDesktop,
+    // only iOS needs the limit (the Network Extension is killed above its memory cap); elsewhere
+    // a Go limit makes the GC run all the time near it, and the connection lags (hiddify-app#2521)
+    !PlatformUtils.isIOS,
   );
 
   // iOS only: kept in step with the native side, which applies it (see VPNManager.setAlwaysOn).
@@ -111,11 +123,37 @@ abstract class Preferences {
 
   static final dynamicNotification = PreferencesNotifier.create<bool, bool>("dynamic_notification", true);
 
-  static final autoCheckIp = PreferencesNotifier.create<bool, bool>("auto_check_ip", true);
+  /// The beta channel: updates to pre-releases (a .dev tag, or one still a pre-release on GitHub)
+  /// too, not only to stable releases.
+  static final betaUpdates = PreferencesNotifier.create<bool, bool>("beta_updates", false);
+
+  /// The dev build (version+build) that last joined the beta channel on its own, so that a dev
+  /// build joins it once and the user can still leave it.
+  static final betaUpdatesJoinedBy = PreferencesNotifier.create<String, String>("beta_updates_joined_by", "");
+
+  /// Keeps the connect button still and stops the decorative loops, as the system's own reduce
+  /// motion setting does: less CPU, and so battery, on a laptop or an old phone.
+  static final reduceAnimations = PreferencesNotifier.create<bool, bool>("reduce_animations", false);
 
   static final startedByUser = PreferencesNotifier.create<bool, bool>("started_by_user", false);
 
   static final storeReviewedByUser = PreferencesNotifier.create<bool, bool>("store_reviewed_by_user", false);
+
+  /// When this install first ran past the intro, so the Telegram channel is offered only after a while of use.
+  static final firstUsedAt = PreferencesNotifier.create<DateTime?, String?>(
+    "first_used_at",
+    null,
+    mapFrom: (value) => value == null ? null : DateTime.tryParse(value),
+    mapTo: (value) => value?.toIso8601String(),
+  );
+
+  /// When the Telegram channel was last offered: it is offered again a month later.
+  static final telegramChannelOfferedAt = PreferencesNotifier.create<DateTime?, String?>(
+    "telegram_channel_offered_at",
+    null,
+    mapFrom: (value) => value == null ? null : DateTime.tryParse(value),
+    mapTo: (value) => value?.toIso8601String(),
+  );
 
   static final actionAtClose = PreferencesNotifier.create<ActionsAtClosing, String>(
     "action_at_close",

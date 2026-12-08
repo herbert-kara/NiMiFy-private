@@ -52,6 +52,9 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
 
+# The portable zip's launcher; see launcher/CMakeLists.txt.
+add_subdirectory("launcher")
+
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
@@ -91,12 +94,21 @@ COMPONENT Runtime RENAME hiddify-core.dll)
 install(FILES "../hiddify-core/bin/libcronet.dll" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
 COMPONENT Runtime RENAME libcronet.dll)
 
+# The console launcher (hiddify-core's command line): HiddifyCore.exe, HiddifyCli.exe in cores before
+# it. Each is installed under its own name, because the core's DLL looks for it by that name.
+install(FILES "../hiddify-core/bin/HiddifyCore.exe" DESTINATION "${CMAKE_INSTALL_PREFIX}"
+COMPONENT Runtime OPTIONAL)
 install(FILES "../hiddify-core/bin/HiddifyCli.exe" DESTINATION "${CMAKE_INSTALL_PREFIX}"
-COMPONENT Runtime RENAME HiddifyCli.exe)
+COMPONENT Runtime OPTIONAL)
 
 # Elevation helper (requireAdministrator manifest) used to install the VPN service.
 install(FILES "../hiddify-core/bin/HiddifyAdmin.exe" DESTINATION "${CMAKE_INSTALL_PREFIX}"
 COMPONENT Runtime RENAME HiddifyAdmin.exe)
+
+# A proxy-mode connection runs in a process of its own: HiddifyCoreEngine.exe, shown as Hiddify Core Engine.
+# Optional: without it (a core built before it existed) the app runs it in its own process.
+install(FILES "../hiddify-core/bin/HiddifyCoreEngine.exe" DESTINATION "${CMAKE_INSTALL_PREFIX}"
+COMPONENT Runtime OPTIONAL)
 
 
 if(PLUGIN_BUNDLED_LIBRARIES)
@@ -104,6 +116,12 @@ if(PLUGIN_BUNDLED_LIBRARIES)
     DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
     COMPONENT Runtime)
 endif()
+
+# Copy the native assets provided by the build.dart from all packages.
+set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/windows/")
+install(DIRECTORY "${NATIVE_ASSETS_DIR}"
+   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+   COMPONENT Runtime)
 
 # Fully re-copy the assets directory on each build to avoid having stale files
 # from a previous install.

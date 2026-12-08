@@ -28,6 +28,7 @@ class AdminBgStartRequest extends $pb.GeneratedMessage {
     $core.Map<$core.String, $core.List<$core.int>>? resources,
     $core.bool? disableMemoryLimit,
     $core.int? ownerPid,
+    $core.bool? proxyOnly,
   }) {
     final $result = create();
     if (ipv6 != null) {
@@ -69,6 +70,9 @@ class AdminBgStartRequest extends $pb.GeneratedMessage {
     if (ownerPid != null) {
       $result.ownerPid = ownerPid;
     }
+    if (proxyOnly != null) {
+      $result.proxyOnly = proxyOnly;
+    }
     return $result;
   }
   AdminBgStartRequest._() : super();
@@ -89,6 +93,7 @@ class AdminBgStartRequest extends $pb.GeneratedMessage {
     ..m<$core.String, $core.List<$core.int>>(11, _omitFieldNames ? '' : 'resources', entryClassName: 'AdminBgStartRequest.ResourcesEntry', keyFieldType: $pb.PbFieldType.OS, valueFieldType: $pb.PbFieldType.OY, packageName: const $pb.PackageName('adminbgservice'))
     ..aOB(12, _omitFieldNames ? '' : 'disableMemoryLimit')
     ..a<$core.int>(13, _omitFieldNames ? '' : 'ownerPid', $pb.PbFieldType.O3)
+    ..aOB(14, _omitFieldNames ? '' : 'proxyOnly')
     ..hasRequiredFields = false
   ;
 
@@ -225,15 +230,41 @@ class AdminBgStartRequest extends $pb.GeneratedMessage {
   $core.bool hasOwnerPid() => $_has(12);
   @$pb.TagNumber(13)
   void clearOwnerPid() => clearField(13);
+
+  /// Runs the engine without its TUN (a proxy mode that needs administrator rights).
+  @$pb.TagNumber(14)
+  $core.bool get proxyOnly => $_getBF(13);
+  @$pb.TagNumber(14)
+  set proxyOnly($core.bool v) { $_setBool(13, v); }
+  @$pb.TagNumber(14)
+  $core.bool hasProxyOnly() => $_has(13);
+  @$pb.TagNumber(14)
+  void clearProxyOnly() => clearField(14);
 }
 
 class AdminBgResponse extends $pb.GeneratedMessage {
   factory AdminBgResponse({
     $core.String? message,
+    $core.String? systemProxy,
+    $core.bool? systemProxySocks,
+    $core.bool? killSwitchFirewall,
+    $core.String? killSwitchDetail,
   }) {
     final $result = create();
     if (message != null) {
       $result.message = message;
+    }
+    if (systemProxy != null) {
+      $result.systemProxy = systemProxy;
+    }
+    if (systemProxySocks != null) {
+      $result.systemProxySocks = systemProxySocks;
+    }
+    if (killSwitchFirewall != null) {
+      $result.killSwitchFirewall = killSwitchFirewall;
+    }
+    if (killSwitchDetail != null) {
+      $result.killSwitchDetail = killSwitchDetail;
     }
     return $result;
   }
@@ -243,6 +274,10 @@ class AdminBgResponse extends $pb.GeneratedMessage {
 
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(_omitMessageNames ? '' : 'AdminBgResponse', package: const $pb.PackageName(_omitMessageNames ? '' : 'adminbgservice'), createEmptyInstance: create)
     ..aOS(1, _omitFieldNames ? '' : 'message')
+    ..aOS(2, _omitFieldNames ? '' : 'systemProxy')
+    ..aOB(3, _omitFieldNames ? '' : 'systemProxySocks')
+    ..aOB(4, _omitFieldNames ? '' : 'killSwitchFirewall')
+    ..aOS(5, _omitFieldNames ? '' : 'killSwitchDetail')
     ..hasRequiredFields = false
   ;
 
@@ -275,6 +310,48 @@ class AdminBgResponse extends $pb.GeneratedMessage {
   $core.bool hasMessage() => $_has(0);
   @$pb.TagNumber(1)
   void clearMessage() => clearField(1);
+
+  /// Where the running engine's system proxy points (host:port), empty when it has none. The
+  /// service runs as root and cannot set the user's system proxy: the app's own core sets it.
+  @$pb.TagNumber(2)
+  $core.String get systemProxy => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set systemProxy($core.String v) { $_setString(1, v); }
+  @$pb.TagNumber(2)
+  $core.bool hasSystemProxy() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearSystemProxy() => clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.bool get systemProxySocks => $_getBF(2);
+  @$pb.TagNumber(3)
+  set systemProxySocks($core.bool v) { $_setBool(2, v); }
+  @$pb.TagNumber(3)
+  $core.bool hasSystemProxySocks() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearSystemProxySocks() => clearField(3);
+
+  /// Whether the kill switch's firewall rule (WFP, nftables, pf) is in place: nothing leaves the
+  /// computer outside the tunnel. It stays when the engine or the service dies, and goes when the
+  /// user stops, the kill switch is turned off, or ReleaseKillSwitch is called.
+  @$pb.TagNumber(4)
+  $core.bool get killSwitchFirewall => $_getBF(3);
+  @$pb.TagNumber(4)
+  set killSwitchFirewall($core.bool v) { $_setBool(3, v); }
+  @$pb.TagNumber(4)
+  $core.bool hasKillSwitchFirewall() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearKillSwitchFirewall() => clearField(4);
+
+  /// A line on the rule for the user: what it lets through, or why it is not in place.
+  @$pb.TagNumber(5)
+  $core.String get killSwitchDetail => $_getSZ(4);
+  @$pb.TagNumber(5)
+  set killSwitchDetail($core.String v) { $_setString(4, v); }
+  @$pb.TagNumber(5)
+  $core.bool hasKillSwitchDetail() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearKillSwitchDetail() => clearField(5);
 }
 
 

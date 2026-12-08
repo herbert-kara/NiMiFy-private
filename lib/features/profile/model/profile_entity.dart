@@ -47,12 +47,12 @@ sealed class ProfileEntity with _$ProfileEntity {
 }
 
 @freezed
-class ProfileOptions with _$ProfileOptions {
+abstract class ProfileOptions with _$ProfileOptions {
   const factory ProfileOptions({@Default(Duration.zero) Duration updateInterval}) = _ProfileOptions;
 }
 
 @freezed
-class SubscriptionInfo with _$SubscriptionInfo {
+abstract class SubscriptionInfo with _$SubscriptionInfo {
   const SubscriptionInfo._();
 
   const factory SubscriptionInfo({
@@ -112,6 +112,25 @@ abstract class UserOverride with _$UserOverride {
     /// stopped; -1 runs them all. Null until the user chose, and then the subscription's `keep-top`
     /// header decides, or the user is asked when the profile is big (see keep_top.dart).
     int? keepTop,
+
+    /// Lets keep top pick the fastest before every proxy is tested: once the ones still to test
+    /// were slower last time, and every one not tested in the last day has been. Null is on.
+    bool? keepTopQuick,
+
+    /// The countries keep top keeps proxies of (two-letter codes); null or empty for any.
+    List<String>? keepTopCountries,
+
+    /// The protocols (sing-box types: `vless`, `hysteria2`, ...) of the profile's proxies that run,
+    /// and only them; null or empty for any. None of them left, they all run.
+    List<String>? keepTopProtocols,
+
+    /// The transports (`tcp`, `ws`, `grpc`, `xhttp`, ...) of the profile's proxies that run, and
+    /// only them; a proxy with no transport to choose is of none. Null or empty for any.
+    List<String>? keepTopTransports,
+
+    /// The tags of the profile's proxies keep top keeps loaded whatever their ping, beside the
+    /// fastest: the ones the user asked for in a proxy's details.
+    List<String>? keepTopPinned,
 
     /// The tags of the profile's proxies the user chose to run, and only them, whatever [keepTop]
     /// says, while any of them is still in the profile. Null until the user chose some.

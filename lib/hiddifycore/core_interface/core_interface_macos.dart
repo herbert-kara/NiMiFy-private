@@ -5,10 +5,12 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:grpc/grpc.dart';
 import 'package:hiddify/core/model/directories.dart';
+import 'package:hiddify/core/model/environment.dart';
 import 'package:hiddify/hiddifycore/core_interface/core_interface.dart';
 import 'package:hiddify/hiddifycore/core_interface/core_interface_desktop.dart';
 import 'package:hiddify/hiddifycore/core_interface/vpn_config_snapshot.dart';
 import 'package:hiddify/hiddifycore/generated/v2/hcommon/common.pb.dart';
+import 'package:hiddify/hiddifycore/generated/v2/hcore/adminbgservice/admin_bg.pb.dart';
 import 'package:hiddify/hiddifycore/generated/v2/hcore/adminbgservice/admin_bg_service.pbgrpc.dart';
 import 'package:hiddify/hiddifycore/generated/v2/hcore/hcore.pb.dart';
 import 'package:hiddify/hiddifycore/generated/v2/hcore/hcore_service.pbgrpc.dart';
@@ -82,7 +84,14 @@ class CoreInterfaceMacOS extends CoreInterfaceDesktop {
 
   @override
   Future<String> setup(Directories directories, bool debug, int mode) async {
-    if (_nativeSubscription != null) return '';
+    if (_nativeSubscription != null) {
+      // set up already; a core process that was given up on after its crashes is started again
+      // here, or every call failed until the app was relaunched
+      if (!coreProcessGivenUp) return '';
+      final error = await super.setup(directories, debug, mode);
+      if (error.isEmpty) _listenForeground();
+      return error;
+    }
     final workingDirectory = directories.workingDir.absolute;
     final error = await super.setup(directories, debug, mode);
     if (error.isNotEmpty) return error;
@@ -94,7 +103,27 @@ class CoreInterfaceMacOS extends CoreInterfaceDesktop {
       (dynamic state) => _receiveState(Map<String, dynamic>.from(state as Map)),
       onError: (Object error) => loggy.error('macOS VPN status error: $error'),
     );
-    _foregroundSubscription = fgClient
+    _listenForeground();
+    return '';
+  }
+
+  @override
+  void onCoreProcessRestarted() => _listenForeground();
+
+  /// The app's core crashed. Without a VPN its connection went with it: that is a failed
+  /// connection, with the crash's reason; before, only a stream error said so, as a plain stop.
+  @override
+  void onCoreProcessExited(String message) {
+    if (_usingVPN || _status.isClosed) return;
+    if (_status.value is CoreStopped) return;
+    _status.add(CoreStatus.stopped(alert: CoreAlert.startFailed, message: message));
+  }
+
+  /// Follows the app core's status while no VPN runs (proxy modes).
+  void _listenForeground() {
+    unawaited(_foregroundSubscription?.cancel());
+    late final StreamSubscription<CoreInfoResponse> subscription;
+    _foregroundSubscription = subscription = fgClient
         .coreInfoListener(Empty())
         .cancelOnUnsubscribe
         .listen(
@@ -107,11 +136,16 @@ class CoreInterfaceMacOS extends CoreInterfaceDesktop {
               );
             }
           },
+          // the stream ends with the core's process (onCoreProcessExited reports that) or with
+          // its channel, which reconnects: neither is a stop of the core, and the listener is
+          // armed again
           onError: (Object error) {
-            if (!_usingVPN) _status.add(CoreStatus.stopped(message: error.toString()));
+            loggy.debug('foreground status stream ended: $error');
+            Future<void>.delayed(const Duration(seconds: 1), () {
+              if (identical(_foregroundSubscription, subscription)) _listenForeground();
+            });
           },
         );
-    return '';
   }
 
   void _receiveState(Map<String, dynamic> state) {
@@ -263,8 +297,9 @@ class CoreInterfaceMacOS extends CoreInterfaceDesktop {
       } else {
         _usingVPN = false;
         bgClient = fgClient;
-        // the quiet stop above may still be under way in the core
-        final response = await startOnceStopped(
+        // the quiet stop above may still be under way in the core; the outcome, not only the
+        // answer, see startAndConfirm
+        final response = await startAndConfirm(
           fgClient,
           StartRequest(configPath: path, configName: name, disableMemoryLimit: disableMemoryLimit),
         );
@@ -317,6 +352,34 @@ class CoreInterfaceMacOS extends CoreInterfaceDesktop {
     }
   }
 
+  @override
+  Future<bool?> reloadManaged(String path, String name, bool disableMemoryLimit) async {
+    if (!_usingVPN) return null;
+    final client = _adminBgClientOrNull();
+    final options = _options;
+    // the Network Extension's control port has no reload: its connection is started again
+    if (!_tunnelServiceAvailable || client == null || options == null) return false;
+    try {
+      final snapshot = await snapshotConfiguration(path);
+      await client
+          .reload(
+            AdminBgStartRequest(
+              configContent: snapshot.$1,
+              configName: name,
+              settingsJson: jsonEncode(options.toJson()),
+              resources: snapshot.$2,
+              disableMemoryLimit: disableMemoryLimit,
+              ownerPid: pid,
+            ),
+          )
+          .timeout(const Duration(seconds: 30));
+      return true;
+    } catch (error) {
+      loggy.info('the VPN service did not hot reload, restarting: $error');
+      return false;
+    }
+  }
+
   /// Stops the root engine via AdminBg.Stop (Core.Stop is intentionally denied on :18020).
   /// Returns true when the RPC completed without error.
   Future<bool> _stopAdminBgEngine() async {
@@ -341,38 +404,42 @@ class CoreInterfaceMacOS extends CoreInterfaceDesktop {
       _stoppingVPN = true;
       _status.add(const CoreStatus.stopping());
     }
-    // Clear before native stop so _receiveState(disconnected) does not publish Stopped
-    // during quiet stop-before-start (that flashed "tap to connect" and stuck SingleCall).
-    final stopEngine = !quiet && _tunnelServiceAvailable && _extensionChannel != null;
-    _usingVPN = false;
-    bgClient = fgClient;
-
-    // Stop over AdminBg gRPC first. If that works, tell Swift to skip spawning
-    // another `Hiddify --tunnel disconnect` (the double-stop was the long hang).
-    var engineStopped = false;
-    if (stopEngine) {
-      engineStopped = await _stopAdminBgEngine();
-    } else {
-      loggy.warning(
-        'macOS stop: skip AdminBg.Stop (quiet=$quiet tunnel=$_tunnelServiceAvailable '
-        'channel=${_extensionChannel != null})',
-      );
-    }
-
-    // A saved on-demand VPN can be disconnected when the app reopens. Stop its
-    // native configuration even when this app instance has never used the VPN.
-    // Quiet + already idle: skip the serial Swift queue (stop-before-start after disconnect).
-    final needsNativeStop =
-        (_vpnAvailable || _tunnelServiceAvailable) &&
-        (!quiet || _nativeStatus != 'disconnected' || _extensionChannel != null);
-    if (needsNativeStop) {
-      final nativeSw = Stopwatch()..start();
-      final state = await _methods.invokeMapMethod<String, dynamic>('stop', {if (engineStopped) 'engineStopped': true});
-      loggy.warning('macOS stop: native stop in ${nativeSw.elapsedMilliseconds}ms (engineStopped=$engineStopped)');
-      if (state != null) _receiveState(state);
-    }
-
+    // Everything after Stopping is inside the try: a native stop that throws (specified to on a
+    // failed stop) left _stoppingVPN set for good, and every later status ignored.
     try {
+      // Clear before native stop so _receiveState(disconnected) does not publish Stopped
+      // during quiet stop-before-start (that flashed "tap to connect" and stuck SingleCall).
+      final stopEngine = !quiet && _tunnelServiceAvailable && _extensionChannel != null;
+      _usingVPN = false;
+      bgClient = fgClient;
+
+      // Stop over AdminBg gRPC first. If that works, tell Swift to skip spawning
+      // another `Hiddify --tunnel disconnect` (the double-stop was the long hang).
+      var engineStopped = false;
+      if (stopEngine) {
+        engineStopped = await _stopAdminBgEngine();
+      } else {
+        loggy.warning(
+          'macOS stop: skip AdminBg.Stop (quiet=$quiet tunnel=$_tunnelServiceAvailable '
+          'channel=${_extensionChannel != null})',
+        );
+      }
+
+      // A saved on-demand VPN can be disconnected when the app reopens. Stop its
+      // native configuration even when this app instance has never used the VPN.
+      // Quiet + already idle: skip the serial Swift queue (stop-before-start after disconnect).
+      final needsNativeStop =
+          (_vpnAvailable || _tunnelServiceAvailable) &&
+          (!quiet || _nativeStatus != 'disconnected' || _extensionChannel != null);
+      if (needsNativeStop) {
+        final nativeSw = Stopwatch()..start();
+        final state = await _methods.invokeMapMethod<String, dynamic>('stop', {
+          if (engineStopped) 'engineStopped': true,
+        });
+        loggy.warning('macOS stop: native stop in ${nativeSw.elapsedMilliseconds}ms (engineStopped=$engineStopped)');
+        if (state != null) _receiveState(state);
+      }
+
       if (quiet) {
         // Keep the channel for the immediate reconnect; detach only (bgClient already fg).
         final fgSw = Stopwatch()..start();
@@ -425,10 +492,86 @@ class CoreInterfaceMacOS extends CoreInterfaceDesktop {
     return true;
   }
 
+  /// The tunnel service (root launchd) keeps the kill switch's firewall; a Network Extension cannot.
+  @override
+  // never in the Mac App Store build: its sandbox has no privileged service and no pf; Apple's own
+  // includeAllNetworks is its kill switch (killSwitchBySystem)
+  bool get hasKillSwitchFirewall => _tunnelServiceAvailable && Release.read() != Release.appStore;
+
+  @override
+  bool get killSwitchBySystem => hasVpnProfile || Release.read() == Release.appStore;
+
+  @override
+  Future<AdminBgResponse?> adminServiceStatus() => _askTunnelService((client) => client.status(Empty()));
+
+  @override
+  Future<AdminBgResponse?> releaseKillSwitchFirewall({bool elevate = false}) async {
+    final answer = await _askTunnelService((client) => client.releaseKillSwitch(Empty()));
+    if (answer != null || !elevate || !hasKillSwitchFirewall) return answer;
+    // launchd starts the tunnel service again after a crash; until it is back, the administrator
+    // prompt removes the rule through the app's own command line
+    // AppleScript quotes the program's path for the shell itself
+    final path = Platform.resolvedExecutable.replaceAll(r'\', r'\\').replaceAll('"', r'\"');
+    final script =
+        'do shell script (quoted form of "$path") & " admin_bgservice killswitch release" with administrator privileges';
+    try {
+      final result = await Process.run('/usr/bin/osascript', ['-e', script]);
+      if (result.exitCode != 0) return null;
+      return AdminBgResponse(message: 'OK', killSwitchFirewall: false);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> killSwitchChanged({required bool on, required bool allowLan}) async {
+    if (!hasVpnProfile) return;
+    try {
+      await _methods.invokeMethod<void>('setKillSwitch', {'on': on, 'allowLan': allowLan});
+    } catch (error) {
+      loggy.warning('kill switch: the VPN profile was not updated: $error');
+    }
+  }
+
+  /// Asks the tunnel service, connected or not: on the channel of a connection, else on one of its
+  /// own with the service's secret file. Null when it does not answer.
+  Future<AdminBgResponse?> _askTunnelService(Future<AdminBgResponse> Function(HiddifyAdminBGClient client) ask) async {
+    if (!_tunnelServiceAvailable) return null;
+    ClientChannel? own;
+    var client = _adminBgClientOrNull();
+    if (client == null) {
+      final String secret;
+      try {
+        secret = (await File(_tunnelServiceSecretPath).readAsString()).trim();
+      } catch (_) {
+        return null;
+      }
+      own = ClientChannel(
+        '127.0.0.1',
+        port: _tunnelServicePort,
+        options: const ChannelOptions(credentials: ChannelCredentials.insecure()),
+      );
+      client = HiddifyAdminBGClient(own, options: CallOptions(metadata: {'x-hiddify-secret': secret}));
+    }
+    try {
+      return await ask(client).timeout(const Duration(seconds: 5));
+    } catch (error) {
+      loggy.debug('the tunnel service did not answer: $error');
+      return null;
+    } finally {
+      if (own != null) unawaited(own.shutdown().catchError((_) {}));
+    }
+  }
+
+  static const _tunnelServicePort = 18020;
+  static const _tunnelServiceSecretPath = '/Library/Application Support/Hiddify/AdminBgService/data/control.secret';
+
   @override
   Future<void> dispose() async {
     await _nativeSubscription?.cancel();
-    await _foregroundSubscription?.cancel();
+    final foreground = _foregroundSubscription;
+    _foregroundSubscription = null; // a pending re-arm (see _listenForeground) sees it gone
+    await foreground?.cancel();
     await _extensionChannel?.shutdown();
     await _clientChanges.close();
     await _status.close();

@@ -1,7 +1,7 @@
-import 'package:flutter/material.dart';
 import 'package:gap/gap.dart';
 import 'package:hiddify/core/router/go_router/helper/active_breakpoint_notifier.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 class FixBtn extends ConsumerWidget {
   const FixBtn({super.key, required this.height, required this.title, required this.icon, required this.onTap});
@@ -24,7 +24,8 @@ class FixBtn extends ConsumerWidget {
         borderRadius: borderRadius,
         child: Container(
           alignment: Alignment.center,
-          height: height,
+          // a minimum: a language whose letters are taller (Chinese, Burmese) needs more than the square
+          constraints: BoxConstraints(minHeight: height),
           padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
           decoration: BoxDecoration(
             borderRadius: borderRadius,

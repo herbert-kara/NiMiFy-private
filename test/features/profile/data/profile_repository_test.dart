@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -13,15 +14,33 @@ import 'package:hiddify/features/profile/data/profile_repository.dart';
 import 'package:hiddify/features/profile/model/profile_entity.dart';
 import 'package:hiddify/features/profile/model/profile_failure.dart';
 import 'package:hiddify/features/profile/model/profile_sort_enum.dart';
+import 'package:hiddify/features/profile/model/received_subscription.dart';
 import 'package:hiddify/features/settings/data/config_option_repository.dart';
 import 'package:hiddify/hiddifycore/hiddify_core_service.dart';
 
 /// Writes the temp file inside the task, like the real download does.
 class _FakeParser implements ProfileParser {
-  TaskEither<ProfileFailure, ProfileEntriesCompanion> _download(String tempFilePath) => TaskEither(() async {
-    await File(tempFilePath).writeAsString('{}');
-    return right(const ProfileEntriesCompanion());
-  });
+  /// What the server sends, and its headers.
+  static const body = '<html><body>Sign in</body></html>';
+  static const headers = {
+    'content-type': 'text/html',
+    'set-cookie': ['a=1', 'b=2'],
+  };
+
+  TaskEither<ProfileFailure, ProfileEntriesCompanion> _download(String tempFilePath, ReceivedCallback? onReceived) =>
+      TaskEither(() async {
+        await File(tempFilePath).writeAsString(body);
+        onReceived?.call(ReceivedSubscription(body: utf8.encode(body), headers: headers));
+        return right(const ProfileEntriesCompanion());
+      });
+
+  @override
+  TaskEither<ProfileFailure, ProfileEntriesCompanion> addLocal({
+    required String id,
+    required String content,
+    required String tempFilePath,
+    required UserOverride? userOverride,
+  }) => TaskEither.right(const ProfileEntriesCompanion());
 
   @override
   TaskEither<ProfileFailure, ProfileEntriesCompanion> addRemote({
@@ -30,14 +49,18 @@ class _FakeParser implements ProfileParser {
     required String tempFilePath,
     required UserOverride? userOverride,
     CancelToken? cancelToken,
-  }) => _download(tempFilePath);
+    DownloadRetryCallback? onRetry,
+    ReceivedCallback? onReceived,
+  }) => _download(tempFilePath, onReceived);
 
   @override
   TaskEither<ProfileFailure, ProfileEntriesCompanion> updateRemote({
     required RemoteProfileEntity rp,
     required String tempFilePath,
     CancelToken? cancelToken,
-  }) => _download(tempFilePath);
+    DownloadRetryCallback? onRetry,
+    ReceivedCallback? onReceived,
+  }) => _download(tempFilePath, onReceived);
 
   @override
   Either<ProfileFailure, ProfileEntriesCompanion> offlineUpdate({
@@ -68,8 +91,11 @@ class _FakeDataSource implements ProfileDataSource {
   @override
   Future<void> insert(ProfileEntriesCompanion entry) async {}
 
+  /// The edits made, in order.
+  final edits = <(String, ProfileEntriesCompanion)>[];
+
   @override
-  Future<void> edit(String id, ProfileEntriesCompanion entry) async {}
+  Future<void> edit(String id, ProfileEntriesCompanion entry) async => edits.add((id, entry));
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -164,6 +190,76 @@ void main() {
       expect(result.isRight(), true);
       expect(repo.tempFileSeen, true);
       expect(leftTempFiles(), isEmpty);
+    });
+  });
+
+  group("adding a profile that is already there", () {
+    /// Whether [source] was told to make [id] the active profile.
+    bool activated(_FakeDataSource source, String id) =>
+        source.edits.any((edit) => edit.$1 == id && edit.$2.active == const Value(true));
+
+    test("selects it", () async {
+      final source = _FakeDataSource(remoteEntry.copyWith(active: false));
+      final result = await _Repo(source, paths).upsertRemote(remoteEntry.url!, activate: true).run();
+      expect(result.isRight(), true);
+      expect(activated(source, remoteEntry.id), true);
+    });
+
+    test("selects it even when its update fails", () async {
+      final source = _FakeDataSource(remoteEntry.copyWith(active: false));
+      final result = await _Repo(source, paths, valid: false).upsertRemote(remoteEntry.url!, activate: true).run();
+      expect(result.isLeft(), true);
+      expect(activated(source, remoteEntry.id), true);
+    });
+
+    test("an update does not select it", () async {
+      final source = _FakeDataSource(remoteEntry.copyWith(active: false));
+      await _Repo(source, paths).upsertRemote(remoteEntry.url!).run();
+      expect(activated(source, remoteEntry.id), false);
+    });
+
+    test("the active one is left as it is", () async {
+      final source = _FakeDataSource(remoteEntry.copyWith(active: true));
+      await _Repo(source, paths).upsertRemote(remoteEntry.url!, activate: true).run();
+      expect(activated(source, remoteEntry.id), false);
+    });
+  });
+
+  // hiddify-app#2689: a profile the core can not read showed only the core's words; the user sees
+  // what was received, its headers and its content, in the failure's details
+  group("a profile that can not be read carries what was received", () {
+    ReceivedSubscription? receivedOf(Either<ProfileFailure, Object?> result) => switch (result.getLeft().toNullable()) {
+      ProfileInvalidConfigFailure(:final received) => received,
+      _ => null,
+    };
+
+    test("added from a link: the body and the headers", () async {
+      final result = await _Repo(_FakeDataSource(), paths, valid: false).upsertRemote('https://example.com/sub').run();
+      final received = receivedOf(result)!;
+      expect(received.text, _FakeParser.body);
+      expect(received.kind, ReceivedKind.html);
+      expect(received.headerLines, 'content-type: text/html\nset-cookie: a=1\nset-cookie: b=2');
+    });
+
+    test("updated from its link", () async {
+      final result = await _Repo(
+        _FakeDataSource(remoteEntry),
+        paths,
+        valid: false,
+      ).upsertRemote(remoteEntry.url!).run();
+      expect(receivedOf(result)?.text, _FakeParser.body);
+    });
+
+    test("pasted: the content, no headers", () async {
+      final result = await _Repo(_FakeDataSource(), paths, valid: false).addLocal('happ://crypt/abc').run();
+      final received = receivedOf(result)!;
+      expect(received.text, 'happ://crypt/abc');
+      expect(received.headers, isEmpty);
+    });
+
+    test("is not in the failure's text, which goes to the logs", () async {
+      final result = await _Repo(_FakeDataSource(), paths, valid: false).upsertRemote('https://example.com/sub').run();
+      expect(result.getLeft().toNullable().toString(), isNot(contains('Sign in')));
     });
   });
 

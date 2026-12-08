@@ -33,7 +33,10 @@
         android:icon="@mipmap/ic_launcher"
         android:label="NiMiFy"
         android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
         android:networkSecurityConfig="@xml/network_security_config"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         tools:targetApi="31">
 
         <meta-data
@@ -119,9 +122,21 @@
             </intent-filter>
         </activity>
 
+        <!-- The home screen widget. It updates only when the app or the VPN service tells it to. -->
+        <receiver
+            android:name=".widget.HiddifyWidgetProvider"
+            android:exported="false"
+            android:label="Hiddify">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/hiddify_widget_info" />
+        </receiver>
+
         <service
             android:name=".bg.TileService"
-            android:directBootAware="true"
             android:exported="true"
             android:icon="@drawable/ic_stat_logo"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"

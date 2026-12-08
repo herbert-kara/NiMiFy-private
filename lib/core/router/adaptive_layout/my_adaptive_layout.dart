@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:go_router/go_router.dart';
@@ -9,6 +8,7 @@ import 'package:hiddify/core/router/go_router/helper/active_breakpoint_notifier.
 import 'package:hiddify/core/router/go_router/routing_config_notifier.dart';
 import 'package:hiddify/features/stats/widget/side_bar_stats_overview.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 class MyAdaptiveLayout extends HookConsumerWidget {
   const MyAdaptiveLayout({
@@ -114,7 +114,14 @@ class MyAdaptiveLayout extends HookConsumerWidget {
                               : null,
                         ),
                       ),
-                      Expanded(child: navigationShell),
+                      // Keeps the rail visible to screen readers (#2097).
+                      //
+                      // Every page route draws a modal barrier, and its
+                      // BlockSemantics drops all the semantics painted before
+                      // it, up to the nearest container. Without this boundary
+                      // that reached the rail, so NVDA saw no sidebar at all
+                      // (flutter/flutter#135656).
+                      Expanded(child: Semantics(container: true, child: navigationShell)),
                     ],
                   ),
             bottomNavigationBar: isMobileBreakpoint

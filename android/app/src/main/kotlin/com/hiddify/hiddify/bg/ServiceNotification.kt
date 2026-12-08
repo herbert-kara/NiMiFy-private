@@ -19,9 +19,9 @@ import com.hiddify.core.api.v2.hcore.CoreClient
 import com.hiddify.core.api.v2.hcore.SystemInfo
 import com.hiddify.hiddify.Application
 import com.hiddify.hiddify.MainActivity
+import com.hiddify.hiddify.ShortcutActivity
 import com.hiddify.hiddify.R
 import com.hiddify.hiddify.Settings
-import com.hiddify.hiddify.constant.Action
 import com.hiddify.hiddify.constant.ServiceMode
 import com.hiddify.hiddify.constant.Status
 import com.hiddify.core.libbox.Libbox
@@ -99,11 +99,15 @@ class ServiceNotification(private val status: MutableLiveData<Status>, private v
             )
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .addAction(
+                // through ShortcutActivity, which stops the VPN or, with the kill switch on, opens
+                // the app; an activity, since a broadcast from a notification may not open one
                 NotificationCompat.Action.Builder(
-                    0, service.getText(R.string.stop), PendingIntent.getBroadcast(
+                    0, service.getText(R.string.stop), PendingIntent.getActivity(
                         service,
-                        0,
-                        Intent(Action.SERVICE_CLOSE).setPackage(Application.application.packageName),
+                        1,
+                        Intent(service, ShortcutActivity::class.java)
+                            .setAction(ShortcutActivity.ACTION_STOP)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                         flags
                     )
                 ).build()
@@ -139,7 +143,11 @@ class ServiceNotification(private val status: MutableLiveData<Status>, private v
         }
     }
 
-    suspend fun start() {
+    /** Whether the core's server, set up by the service, serves mTLS: the polling client's mode. */
+    private var mutualTls = false
+
+    suspend fun start(mutualTls: Boolean) {
+        this.mutualTls = mutualTls
         if (!checkPermission()) return
         startPolling()
         withContext(Dispatchers.Main) { registerReceiver() }
@@ -180,11 +188,15 @@ class ServiceNotification(private val status: MutableLiveData<Status>, private v
         val showSpeed = Settings.dynamicNotification
         val interval = if (showSpeed) speedInterval else idleInterval
         pollJob = scope.launch {
-            val coreClient = GrpcClientProvider.grpcClient.create(CoreClient::class)
+            // Made inside the loop: with mTLS the client needs the core's server certificate, which
+            // exists only once the core is set up, so building it early fails until then.
+            var coreClient: CoreClient? = null
             var previous: SystemInfo? = null
             while (isActive) {
                 try {
-                    val info = coreClient.GetSystemInfo().executeBlocking(Empty())
+                    val client = coreClient
+                        ?: GrpcClientProvider.grpcClient(mutualTls).create(CoreClient::class).also { coreClient = it }
+                    val info = client.GetSystemInfo().executeBlocking(Empty())
                     if (!isActive) break // stopped while the call was in flight
                     update(previous, info, showSpeed)
                     previous = info
@@ -194,6 +206,8 @@ class ServiceNotification(private val status: MutableLiveData<Status>, private v
                     // The service reports Started before the core listens; keep trying.
                     Log.d("notification", "SystemInfo not available yet: ${e.message}")
                     previous = null
+                    coreClient = null // built again, in case the core changed its certificate
+
                 }
                 delay(interval)
             }

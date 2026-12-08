@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:advanced_in_app_review/advanced_in_app_review.dart';
+import 'package:fpdart/fpdart.dart';
 import 'package:hiddify/core/haptic/haptic_service.dart';
 import 'package:hiddify/core/localization/translations.dart';
 import 'package:hiddify/core/preferences/general_preferences.dart';
@@ -9,21 +12,75 @@ import 'package:hiddify/features/connection/data/connection_repository.dart';
 import 'package:hiddify/features/connection/model/connection_failure.dart';
 import 'package:hiddify/features/connection/model/connection_status.dart';
 import 'package:hiddify/features/connection/model/startup_connection.dart';
+import 'package:hiddify/features/profile/data/profile_data_providers.dart';
+import 'package:hiddify/features/profile/data/profile_path_resolver.dart';
+import 'package:hiddify/features/profile/data/profile_repository.dart';
 import 'package:hiddify/features/profile/model/profile_entity.dart';
 import 'package:hiddify/features/profile/notifier/active_profile_notifier.dart';
+import 'package:hiddify/features/settings/data/config_option_repository.dart';
+import 'package:hiddify/features/stats/notifier/stats_notifier.dart';
+import 'package:hiddify/features/window/notifier/window_notifier.dart';
+import 'package:hiddify/hiddifycore/generated/v2/hcore/hcore.pb.dart';
 import 'package:hiddify/hiddifycore/hiddify_core_service_provider.dart';
 import 'package:hiddify/singbox/model/core_status.dart';
 import 'package:hiddify/utils/utils.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:in_app_review/in_app_review.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:rxdart/rxdart.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
+import 'package:sentry/sentry.dart';
 
 part 'connection_notifier.g.dart';
 
+/// Google Play's review prompt, once, after the user has really used a connection: connected for
+/// [_reviewAfter] with more than [_reviewMinDownload] downloaded through it. The app keeps its own
+/// once-only flag and its own conditions, so none of the package's (installed for days, launched
+/// often, ...) holds it back.
+const _reviewAfter = Duration(minutes: 5);
+const _reviewMinDownload = 5 * 1024 * 1024;
+final _storeReview = AdvancedInAppReview()
+  ..setMinDaysAfterInstall(0)
+  ..setMinLaunchTimes(0)
+  ..setMinDaysBeforeRemind(0)
+  ..setMinSecondsBeforeShowDialog(0);
+
 @Riverpod(keepAlive: true)
 class ConnectionNotifier extends _$ConnectionNotifier with AppLogger {
+  ProviderSubscription<AsyncValue<SystemInfo>>? _storeReviewWatch;
+
+  /// Follows the connection's traffic and asks for the review once it has been up for
+  /// [_reviewAfter] and downloaded [_reviewMinDownload]. Android only, and only until it was asked.
+  void _watchForStoreReview() {
+    _stopStoreReviewWatch();
+    if (!Platform.isAndroid || ref.read(Preferences.storeReviewedByUser)) return;
+    final connectedAt = DateTime.now();
+    var asking = false;
+    _storeReviewWatch = ref.listen(statsNotifierProvider, (_, stats) async {
+      // the core counts from the start of its service, so this is this connection's download
+      final downloaded = stats.value?.downlinkTotal.toInt() ?? 0;
+      if (asking || downloaded < _reviewMinDownload || DateTime.now().difference(connectedAt) < _reviewAfter) {
+        return;
+      }
+      asking = true;
+      final result = await _storeReview.requestReviewIfEligible();
+      switch (result.status) {
+        case ReviewRequestStatus.requested:
+          await ref.read(Preferences.storeReviewedByUser.notifier).update(true);
+          _stopStoreReviewWatch();
+        // in the background, or a request still open: a later update tries again
+        case ReviewRequestStatus.appNotActive || ReviewRequestStatus.alreadyPending:
+          asking = false;
+        default:
+          loggy.debug("store review not requested: $result");
+          _stopStoreReviewWatch();
+      }
+    });
+  }
+
+  void _stopStoreReviewWatch() {
+    _storeReviewWatch?.close();
+    _storeReviewWatch = null;
+  }
+
   @override
   Stream<ConnectionStatus> build() async* {
     if (Platform.isIOS) {
@@ -32,17 +89,15 @@ class ConnectionNotifier extends _$ConnectionNotifier with AppLogger {
       }).run();
     }
 
-    listenSelf((previous, next) async {
+    // Riverpod closes what ref.listen opened as the notifier rebuilds or goes
+    ref.onDispose(() => _storeReviewWatch = null);
+    listenSelf((previous, next) {
       if (previous == next) return;
-      if (previous case AsyncData(:final value) when !value.isConnected) {
-        if (next case AsyncData(value: final Connected _)) {
-          if (Platform.isAndroid && !ref.read(Preferences.storeReviewedByUser)) {
-            if (await InAppReview.instance.isAvailable()) {
-              InAppReview.instance.requestReview();
-              ref.read(Preferences.storeReviewedByUser.notifier).update(true);
-            }
-          }
-        }
+      if (next case AsyncData(value: Connected())) {
+        if (previous case AsyncData(:final value) when !value.isConnected) _watchForStoreReview();
+      } else {
+        // every new connection starts its minutes and its download from zero
+        _stopStoreReviewWatch();
       }
     });
 
@@ -58,7 +113,14 @@ class ConnectionNotifier extends _$ConnectionNotifier with AppLogger {
     // further taps are ignored with no error. Proxy/stats notifiers already watch the signal.
 
     yield* _connectionRepo.watchConnectionStatus().doOnData((event) {
-      if (event case Disconnected(connectionFailure: final _?) when PlatformUtils.isDesktop) {
+      // A VPN that ended with its service is connected again once; the user still wants it, so
+      // startedByUser stays set until that reconnect fails.
+      final reconnecting =
+          event is Disconnected && event.connectionFailure is ServiceLost && _reconnectAfterServiceLoss();
+      // A failed startup attempt is retried (see _restoreWithRetries): the user still wants to be
+      // connected, and clearing it here made the first retry give up as if they had disconnected.
+      final failed = event is Disconnected && event.connectionFailure != null;
+      if (failed && PlatformUtils.isDesktop && !_restoring && !reconnecting) {
         Future.microtask(() => ref.read(Preferences.startedByUser.notifier).update(false));
       }
       // One call for every status buried failures at info, next to the ordinary
@@ -75,9 +137,37 @@ class ConnectionNotifier extends _$ConnectionNotifier with AppLogger {
 
   ConnectionRepository get _connectionRepo => ref.read(connectionRepositoryProvider);
 
+  /// When the last reconnect after a lost VPN service started.
+  DateTime? _serviceLossReconnectAt;
+
+  /// Connects again, after a short wait, when the VPN service of a connection the user started went
+  /// away (see [shouldReconnectAfterServiceLoss]). Returns whether it will.
+  bool _reconnectAfterServiceLoss() {
+    final now = DateTime.now();
+    final should = shouldReconnectAfterServiceLoss(
+      isDesktop: PlatformUtils.isDesktop,
+      startedByUser: ref.read(Preferences.startedByUser),
+      killSwitch: ref.read(ConfigOptions.killSwitch),
+      now: now,
+      lastReconnect: _serviceLossReconnectAt,
+    );
+    if (!should) return false;
+    _serviceLossReconnectAt = now;
+    loggy.warning("the VPN service went away with the connection; connecting again");
+    unawaited(
+      Future<void>.delayed(serviceLossReconnectDelay, () async {
+        // the user stopped it, or connected again, in the meantime
+        if (!ref.read(Preferences.startedByUser)) return;
+        if (state.value is! Disconnected) return;
+        await _connect();
+      }),
+    );
+    return true;
+  }
+
   Future<void> mayConnect() async {
     if (state case AsyncData(:final value)) {
-      if (value case Disconnected()) return _connect();
+      if (value case Disconnected()) await _connect();
     }
   }
 
@@ -105,7 +195,44 @@ class ConnectionNotifier extends _$ConnectionNotifier with AppLogger {
     }
     loggy.info("restoring previous connection on startup");
     await ref.read(Preferences.startedByUser.notifier).update(true);
-    await _connect();
+    // Not awaited: the retries can take longer than bootstrap should wait.
+    unawaited(_restoreWithRetries());
+  }
+
+  /// Tries the startup connect up to [startupConnectAttempts] times. Only the last failure
+  /// is shown, with the window brought up first: an autostart launch runs in the tray, where
+  /// the error dialog would go unseen. A user disconnect or a tunnel already up ends the retries.
+  Future<void> _restoreWithRetries() async {
+    _restoring = true;
+    try {
+      await _tryRestore();
+    } finally {
+      _restoring = false;
+    }
+  }
+
+  /// Set while the startup connect is being retried.
+  bool _restoring = false;
+
+  Future<void> _tryRestore() async {
+    for (var attempt = 1; attempt <= startupConnectAttempts; attempt++) {
+      if (attempt > 1) {
+        await Future<void>.delayed(startupConnectRetryDelay(attempt));
+        if (!ref.read(Preferences.startedByUser)) {
+          loggy.info("startup connect: user stopped it, not retrying");
+          return;
+        }
+        if (state.value case final value? when value is! Disconnected) {
+          loggy.info("startup connect: status is ${value.runtimeType}, not retrying");
+          return;
+        }
+        loggy.info("startup connect: attempt $attempt of $startupConnectAttempts");
+      }
+      final isLast = attempt == startupConnectAttempts;
+      final failure = await _connect(reportFailure: isLast, showWindowOnFailure: isLast);
+      if (failure == null) return;
+      if (!isLast) loggy.warning("startup connect attempt $attempt failed, retrying", failure);
+    }
   }
 
   Future<void> toggleConnection() async {
@@ -165,10 +292,13 @@ class ConnectionNotifier extends _$ConnectionNotifier with AppLogger {
   /// Bumped on disconnect / stuck-retry so a superseded in-flight connect cannot overwrite UI.
   int _connectEpoch = 0;
 
-  Future<void> _connect() async {
+  /// Returns the failure when this call's connect failed, null otherwise. With [reportFailure]
+  /// off, a failure shows no dialog and keeps the user's intent to connect, so a retry can follow.
+  /// [showWindowOnFailure] brings the window to the front before the error dialog.
+  Future<ConnectionFailure?> _connect({bool reportFailure = true, bool showWindowOnFailure = false}) async {
     // UI can show Disconnected while a native start is still blocked on the macOS
     // serial queue. Stacking another start made that worse; cancel once, then retry.
-    if (_singleStart.isRunning && (state.valueOrNull is Disconnected || _singleStart.isStale)) {
+    if (_singleStart.isRunning && (state.value is Disconnected || _singleStart.isStale)) {
       loggy.warning("connect was blocked by a stuck in-flight start; cancelling then retrying");
       _connectEpoch++;
       _singleStart.reset();
@@ -178,38 +308,62 @@ class ConnectionNotifier extends _$ConnectionNotifier with AppLogger {
     }
 
     final epoch = _connectEpoch;
+    ConnectionFailure? failure;
     final ignored = await _singleStart.run(() async {
-      await _connectThrottled(epoch);
+      failure = await _connectThrottled(epoch, reportFailure: reportFailure, showWindowOnFailure: showWindowOnFailure);
       return false;
     }, onIgnored: true);
     if (ignored) {
       loggy.debug("connect called while another connect is still running, ignoring");
     }
+    return failure;
   }
 
-  Future<void> _connectThrottled(int epoch) async {
+  Future<ConnectionFailure?> _connectThrottled(
+    int epoch, {
+    required bool reportFailure,
+    bool showWindowOnFailure = false,
+  }) async {
     final activeProfile = await ref.read(activeProfileProvider.future);
     if (activeProfile == null) {
       loggy.info("no active profile, not connecting");
-      return;
+      return null;
     }
-    if (epoch != _connectEpoch) return;
+    if (epoch != _connectEpoch) return null;
     // Read before connecting: a failed start sends the core restart signal, which marks this
     // notifier out of date until the next frame, and debug builds refuse any ref call until then.
     final dialogs = ref.read(dialogNotifierProvider.notifier);
     final t = ref.read(translationsProvider).requireValue;
     final startedByUser = ref.read(Preferences.startedByUser.notifier);
+    final window = showWindowOnFailure ? ref.read(windowNotifierProvider.notifier) : null;
+    final paths = ref.read(profilePathResolverProvider);
+    final profiles = ref.read(profileRepositoryProvider.future);
+    final disableMemoryLimit = ref.read(Preferences.disableMemoryLimit);
     // The core reports Starting only once the config is built, about a second
     // later; the app is connecting from here on.
     state = const AsyncData(Connecting());
-    await _connectionRepo.connect(activeProfile, ref.read(Preferences.disableMemoryLimit)).mapLeft((
-      ConnectionFailure err,
-    ) async {
+    ConnectionFailure? failure;
+    final connect = _ensureConfig(
+      activeProfile,
+      paths,
+      profiles,
+      t,
+    ).flatMap((_) => _connectionRepo.connect(activeProfile, disableMemoryLimit));
+    await connect.mapLeft((ConnectionFailure err) async {
       if (epoch != _connectEpoch) return;
+      failure = err;
+      if (!reportFailure) {
+        loggy.warning("error connecting, will retry", err);
+        state = const AsyncData(Disconnected());
+        return;
+      }
       loggy.warning("error connecting", err);
       // Prefer Disconnected(failure) over AsyncError so the button shows failed + details,
       // and a late bare Disconnected from the status stream is less likely to erase it.
       state = AsyncData(Disconnected(err));
+      if (window != null) {
+        await window.show().catchError((Object e) => loggy.warning("could not show the window", e));
+      }
       await dialogs.showCustomAlertFromErr(err.present(t));
       loggy.warning(err);
       if (err.toString().contains("panic")) {
@@ -217,7 +371,29 @@ class ConnectionNotifier extends _$ConnectionNotifier with AppLogger {
       }
       await startedByUser.update(false);
     }).run();
+    return failure;
   }
+
+  /// The profile's config, downloaded again when it is gone and the profile is remote. iOS deleted
+  /// the configs with Library/Caches, where they were kept, and the core then failed to open the
+  /// file while the app stayed connecting (#2548); a local profile has no other copy, so it fails
+  /// with a message that says so.
+  TaskEither<ConnectionFailure, Unit> _ensureConfig(
+    ProfileEntity profile,
+    ProfilePathResolver paths,
+    Future<ProfileRepository> profiles,
+    Translations t,
+  ) => TaskEither(() async {
+    final file = paths.file(profile.id);
+    if (await file.exists()) return right(unit);
+    loggy.warning("the config of profile [${profile.id}] is missing");
+    if (profile is RemoteProfileEntity) {
+      final updated = await (await profiles).upsertRemote(profile.url).run();
+      if (updated.isRight() && await file.exists()) return right(unit);
+      loggy.warning("could not download the missing config again", updated.getLeft().toNullable());
+    }
+    return left(ConnectionFailure.invalidConfig(t.errors.singbox.missingConfig));
+  });
 
   Future<void> _disconnect() async {
     // Free a stuck connect lock so the next tap can start again.
@@ -240,12 +416,13 @@ class ConnectionNotifier extends _$ConnectionNotifier with AppLogger {
 @Riverpod(keepAlive: true)
 bool serviceRunning(Ref ref) {
   // ref.watch(coreRestartSignalProvider);
-  return ref.watch(connectionNotifierProvider).valueOrNull?.isRunning ?? false;
+  return ref.watch(connectionNotifierProvider).value?.isRunning ?? false;
 }
 
 class SingleCall {
   bool _running = false;
   DateTime? _started;
+  int _generation = 0;
 
   bool get isRunning => _running;
 
@@ -253,6 +430,7 @@ class SingleCall {
       _running && _started != null && DateTime.now().difference(_started!) > const Duration(seconds: 25);
 
   void reset() {
+    _generation++;
     _running = false;
     _started = null;
   }
@@ -260,13 +438,18 @@ class SingleCall {
   Future<T> run<T>(Future<T> Function() task, {required T onIgnored}) async {
     if (_running) return onIgnored;
 
+    final generation = _generation;
     _running = true;
     _started = DateTime.now();
     try {
       return await task();
     } finally {
-      _running = false;
-      _started = null;
+      // A reset can let another task start before this one completes.
+      // Only the task that still owns the gate may release it.
+      if (generation == _generation) {
+        _running = false;
+        _started = null;
+      }
     }
   }
 }

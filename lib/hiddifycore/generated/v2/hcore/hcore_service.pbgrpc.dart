@@ -142,6 +142,34 @@ class CoreClient extends $grpc.Client {
       '/hcore.Core/ExportDiagnostics',
       ($0.ExportDiagnosticsRequest value) => value.writeToBuffer(),
       ($core.List<$core.int> value) => $0.ExportDiagnosticsResponse.fromBuffer(value));
+  static final _$fetchUrl = $grpc.ClientMethod<$0.FetchUrlRequest, $0.FetchUrlResponse>(
+      '/hcore.Core/FetchUrl',
+      ($0.FetchUrlRequest value) => value.writeToBuffer(),
+      ($core.List<$core.int> value) => $0.FetchUrlResponse.fromBuffer(value));
+  static final _$startDeepSearch = $grpc.ClientMethod<$0.DeepSearchRequest, $1.Response>(
+      '/hcore.Core/StartDeepSearch',
+      ($0.DeepSearchRequest value) => value.writeToBuffer(),
+      ($core.List<$core.int> value) => $1.Response.fromBuffer(value));
+  static final _$checkServices = $grpc.ClientMethod<$0.ServiceCheckRequest, $0.ServiceCheckReport>(
+      '/hcore.Core/CheckServices',
+      ($0.ServiceCheckRequest value) => value.writeToBuffer(),
+      ($core.List<$core.int> value) => $0.ServiceCheckReport.fromBuffer(value));
+  static final _$encodifyEncode = $grpc.ClientMethod<$0.EncodifyEncodeRequest, $0.EncodifyEncodeResponse>(
+      '/hcore.Core/EncodifyEncode',
+      ($0.EncodifyEncodeRequest value) => value.writeToBuffer(),
+      ($core.List<$core.int> value) => $0.EncodifyEncodeResponse.fromBuffer(value));
+  static final _$encodifyDecode = $grpc.ClientMethod<$0.EncodifyDecodeRequest, $0.EncodifyDecodeResponse>(
+      '/hcore.Core/EncodifyDecode',
+      ($0.EncodifyDecodeRequest value) => value.writeToBuffer(),
+      ($core.List<$core.int> value) => $0.EncodifyDecodeResponse.fromBuffer(value));
+  static final _$configEncrypt = $grpc.ClientMethod<$0.ConfigEncryptRequest, $0.ConfigEncryptResponse>(
+      '/hcore.Core/ConfigEncrypt',
+      ($0.ConfigEncryptRequest value) => value.writeToBuffer(),
+      ($core.List<$core.int> value) => $0.ConfigEncryptResponse.fromBuffer(value));
+  static final _$configInspect = $grpc.ClientMethod<$0.ConfigInspectRequest, $0.ConfigInspectResponse>(
+      '/hcore.Core/ConfigInspect',
+      ($0.ConfigInspectRequest value) => value.writeToBuffer(),
+      ($core.List<$core.int> value) => $0.ConfigInspectResponse.fromBuffer(value));
 
   CoreClient($grpc.ClientChannel channel,
       {$grpc.CallOptions? options,
@@ -267,6 +295,34 @@ class CoreClient extends $grpc.Client {
 
   $grpc.ResponseFuture<$0.ExportDiagnosticsResponse> exportDiagnostics($0.ExportDiagnosticsRequest request, {$grpc.CallOptions? options}) {
     return $createUnaryCall(_$exportDiagnostics, request, options: options);
+  }
+
+  $grpc.ResponseFuture<$0.FetchUrlResponse> fetchUrl($0.FetchUrlRequest request, {$grpc.CallOptions? options}) {
+    return $createUnaryCall(_$fetchUrl, request, options: options);
+  }
+
+  $grpc.ResponseFuture<$1.Response> startDeepSearch($0.DeepSearchRequest request, {$grpc.CallOptions? options}) {
+    return $createUnaryCall(_$startDeepSearch, request, options: options);
+  }
+
+  $grpc.ResponseStream<$0.ServiceCheckReport> checkServices($0.ServiceCheckRequest request, {$grpc.CallOptions? options}) {
+    return $createStreamingCall(_$checkServices, $async.Stream.fromIterable([request]), options: options);
+  }
+
+  $grpc.ResponseFuture<$0.EncodifyEncodeResponse> encodifyEncode($0.EncodifyEncodeRequest request, {$grpc.CallOptions? options}) {
+    return $createUnaryCall(_$encodifyEncode, request, options: options);
+  }
+
+  $grpc.ResponseFuture<$0.EncodifyDecodeResponse> encodifyDecode($0.EncodifyDecodeRequest request, {$grpc.CallOptions? options}) {
+    return $createUnaryCall(_$encodifyDecode, request, options: options);
+  }
+
+  $grpc.ResponseFuture<$0.ConfigEncryptResponse> configEncrypt($0.ConfigEncryptRequest request, {$grpc.CallOptions? options}) {
+    return $createUnaryCall(_$configEncrypt, request, options: options);
+  }
+
+  $grpc.ResponseFuture<$0.ConfigInspectResponse> configInspect($0.ConfigInspectRequest request, {$grpc.CallOptions? options}) {
+    return $createUnaryCall(_$configInspect, request, options: options);
   }
 }
 
@@ -485,6 +541,55 @@ abstract class CoreServiceBase extends $grpc.Service {
         false,
         ($core.List<$core.int> value) => $0.ExportDiagnosticsRequest.fromBuffer(value),
         ($0.ExportDiagnosticsResponse value) => value.writeToBuffer()));
+    $addMethod($grpc.ServiceMethod<$0.FetchUrlRequest, $0.FetchUrlResponse>(
+        'FetchUrl',
+        fetchUrl_Pre,
+        false,
+        false,
+        ($core.List<$core.int> value) => $0.FetchUrlRequest.fromBuffer(value),
+        ($0.FetchUrlResponse value) => value.writeToBuffer()));
+    $addMethod($grpc.ServiceMethod<$0.DeepSearchRequest, $1.Response>(
+        'StartDeepSearch',
+        startDeepSearch_Pre,
+        false,
+        false,
+        ($core.List<$core.int> value) => $0.DeepSearchRequest.fromBuffer(value),
+        ($1.Response value) => value.writeToBuffer()));
+    $addMethod($grpc.ServiceMethod<$0.ServiceCheckRequest, $0.ServiceCheckReport>(
+        'CheckServices',
+        checkServices_Pre,
+        false,
+        true,
+        ($core.List<$core.int> value) => $0.ServiceCheckRequest.fromBuffer(value),
+        ($0.ServiceCheckReport value) => value.writeToBuffer()));
+    $addMethod($grpc.ServiceMethod<$0.EncodifyEncodeRequest, $0.EncodifyEncodeResponse>(
+        'EncodifyEncode',
+        encodifyEncode_Pre,
+        false,
+        false,
+        ($core.List<$core.int> value) => $0.EncodifyEncodeRequest.fromBuffer(value),
+        ($0.EncodifyEncodeResponse value) => value.writeToBuffer()));
+    $addMethod($grpc.ServiceMethod<$0.EncodifyDecodeRequest, $0.EncodifyDecodeResponse>(
+        'EncodifyDecode',
+        encodifyDecode_Pre,
+        false,
+        false,
+        ($core.List<$core.int> value) => $0.EncodifyDecodeRequest.fromBuffer(value),
+        ($0.EncodifyDecodeResponse value) => value.writeToBuffer()));
+    $addMethod($grpc.ServiceMethod<$0.ConfigEncryptRequest, $0.ConfigEncryptResponse>(
+        'ConfigEncrypt',
+        configEncrypt_Pre,
+        false,
+        false,
+        ($core.List<$core.int> value) => $0.ConfigEncryptRequest.fromBuffer(value),
+        ($0.ConfigEncryptResponse value) => value.writeToBuffer()));
+    $addMethod($grpc.ServiceMethod<$0.ConfigInspectRequest, $0.ConfigInspectResponse>(
+        'ConfigInspect',
+        configInspect_Pre,
+        false,
+        false,
+        ($core.List<$core.int> value) => $0.ConfigInspectRequest.fromBuffer(value),
+        ($0.ConfigInspectResponse value) => value.writeToBuffer()));
   }
 
   $async.Future<$0.CoreInfoResponse> start_Pre($grpc.ServiceCall call, $async.Future<$0.StartRequest> request) async {
@@ -607,6 +712,34 @@ abstract class CoreServiceBase extends $grpc.Service {
     return exportDiagnostics(call, await request);
   }
 
+  $async.Future<$0.FetchUrlResponse> fetchUrl_Pre($grpc.ServiceCall call, $async.Future<$0.FetchUrlRequest> request) async {
+    return fetchUrl(call, await request);
+  }
+
+  $async.Future<$1.Response> startDeepSearch_Pre($grpc.ServiceCall call, $async.Future<$0.DeepSearchRequest> request) async {
+    return startDeepSearch(call, await request);
+  }
+
+  $async.Stream<$0.ServiceCheckReport> checkServices_Pre($grpc.ServiceCall call, $async.Future<$0.ServiceCheckRequest> request) async* {
+    yield* checkServices(call, await request);
+  }
+
+  $async.Future<$0.EncodifyEncodeResponse> encodifyEncode_Pre($grpc.ServiceCall call, $async.Future<$0.EncodifyEncodeRequest> request) async {
+    return encodifyEncode(call, await request);
+  }
+
+  $async.Future<$0.EncodifyDecodeResponse> encodifyDecode_Pre($grpc.ServiceCall call, $async.Future<$0.EncodifyDecodeRequest> request) async {
+    return encodifyDecode(call, await request);
+  }
+
+  $async.Future<$0.ConfigEncryptResponse> configEncrypt_Pre($grpc.ServiceCall call, $async.Future<$0.ConfigEncryptRequest> request) async {
+    return configEncrypt(call, await request);
+  }
+
+  $async.Future<$0.ConfigInspectResponse> configInspect_Pre($grpc.ServiceCall call, $async.Future<$0.ConfigInspectRequest> request) async {
+    return configInspect(call, await request);
+  }
+
   $async.Future<$0.CoreInfoResponse> start($grpc.ServiceCall call, $0.StartRequest request);
   $async.Stream<$0.CoreInfoResponse> coreInfoListener($grpc.ServiceCall call, $1.Empty request);
   $async.Stream<$0.OutboundGroupList> outboundsInfo($grpc.ServiceCall call, $1.Empty request);
@@ -637,4 +770,11 @@ abstract class CoreServiceBase extends $grpc.Service {
   $async.Stream<$0.EnsureAdminBgServiceEvent> ensureAdminBgService($grpc.ServiceCall call, $0.EnsureAdminBgServiceRequest request);
   $async.Future<$0.CrashReportList> listCrashReports($grpc.ServiceCall call, $1.Empty request);
   $async.Future<$0.ExportDiagnosticsResponse> exportDiagnostics($grpc.ServiceCall call, $0.ExportDiagnosticsRequest request);
+  $async.Future<$0.FetchUrlResponse> fetchUrl($grpc.ServiceCall call, $0.FetchUrlRequest request);
+  $async.Future<$1.Response> startDeepSearch($grpc.ServiceCall call, $0.DeepSearchRequest request);
+  $async.Stream<$0.ServiceCheckReport> checkServices($grpc.ServiceCall call, $0.ServiceCheckRequest request);
+  $async.Future<$0.EncodifyEncodeResponse> encodifyEncode($grpc.ServiceCall call, $0.EncodifyEncodeRequest request);
+  $async.Future<$0.EncodifyDecodeResponse> encodifyDecode($grpc.ServiceCall call, $0.EncodifyDecodeRequest request);
+  $async.Future<$0.ConfigEncryptResponse> configEncrypt($grpc.ServiceCall call, $0.ConfigEncryptRequest request);
+  $async.Future<$0.ConfigInspectResponse> configInspect($grpc.ServiceCall call, $0.ConfigInspectRequest request);
 }

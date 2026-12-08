@@ -1,6 +1,7 @@
 package com.hiddify.hiddify.bg
 import android.util.Log
 
+import com.hiddify.hiddify.Application
 import com.hiddify.hiddify.Settings
 import android.content.Intent
 import android.content.pm.PackageManager.NameNotFoundException
@@ -26,8 +27,21 @@ class VPNService : VpnService(), PlatformInterfaceWrapper {
 
     private val service = BoxService(this, this)
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) =
-        service.onStartCommand()
+    override fun onCreate() {
+        Application.initialize(this)
+        super.onCreate()
+        service.onCreate()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Always-on VPN: Android starts the service by itself (at boot, or after the process was
+        // killed), with no app to start the core over gRPC; its intent has no EXTRA_START_CORE,
+        // which is a start of the core (see BoxService.EXTRA_START_CORE).
+        if (intent?.action == VpnService.SERVICE_INTERFACE) {
+            Log.i(TAG, "started by always-on VPN")
+        }
+        return service.onStartCommand(intent)
+    }
 
     override fun onBind(intent: Intent): IBinder {
         val binder = super.onBind(intent)
@@ -52,6 +66,37 @@ class VPNService : VpnService(), PlatformInterfaceWrapper {
     override fun autoDetectInterfaceControl(fd: Int) {
         protect(fd)
     }
+
+    /** The kill switch's blocking TUN, while it is up (KillSwitch.block). */
+    @Volatile
+    private var blockFd: ParcelFileDescriptor? = null
+
+    /** Puts the blocking TUN up, in place of any other; false when Android refuses it. */
+    fun blockAll(): Boolean {
+        if (prepare(this) != null) return false
+        val pfd = try {
+            KillSwitch.block(this, Settings.killSwitchAllowLan)
+        } catch (e: Exception) {
+            Log.e(TAG, "kill switch: cannot block", e)
+            null
+        } ?: return false
+        val old = blockFd
+        blockFd = pfd
+        old?.close()
+        Log.i(TAG, "kill switch: traffic blocked")
+        return true
+    }
+
+    /** Takes the blocking TUN down; the TUN that replaced it, if any, stays. */
+    fun releaseBlock() {
+        blockFd?.let {
+            blockFd = null
+            it.close()
+            Log.i(TAG, "kill switch: block released")
+        }
+    }
+
+    val blocking: Boolean get() = blockFd != null
 
     var systemProxyAvailable = false
     var systemProxyEnabled = false
@@ -214,6 +259,8 @@ class VPNService : VpnService(), PlatformInterfaceWrapper {
         }
 
         val pfd = builder.establish() ?: error("android: the application is not prepared or is revoked")
+        // the core's TUN has replaced the kill switch's: nothing was let out in between
+        releaseBlock()
         service.fileDescriptor = pfd
         return pfd.fd
     }

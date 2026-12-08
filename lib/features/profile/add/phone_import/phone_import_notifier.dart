@@ -5,14 +5,20 @@ import 'package:flutter/services.dart';
 import 'package:hiddify/core/localization/translations.dart';
 import 'package:hiddify/features/profile/add/phone_import/phone_import_server.dart';
 import 'package:hiddify/hiddifycore/hiddify_core_service_provider.dart';
-import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 part 'phone_import_notifier.g.dart';
 
 /// Whether this is an Android TV: the only place a phone can send a link to the app.
 @Riverpod(keepAlive: true)
-Future<bool> isAndroidTv(Ref ref) async {
+Future<bool> isAndroidTv(Ref ref) => isAndroidTelevision();
+
+/// [isAndroidTv] for code without a ref; the platform is asked once.
+Future<bool> isAndroidTelevision() => _isTelevision ??= _askIsTelevision();
+
+Future<bool>? _isTelevision;
+
+Future<bool> _askIsTelevision() async {
   if (!Platform.isAndroid) return false;
   try {
     return await const MethodChannel('com.hiddify.app/platform').invokeMethod<bool>('is_television') ?? false;
@@ -82,12 +88,12 @@ class PhoneImport extends _$PhoneImport {
     ));
     _server = server;
     final entries = server.entries.listen((entry) {
-      final current = state.valueOrNull;
+      final current = state.value;
       if (current != null) state = AsyncData(current.copyWith(entries: [...current.entries, entry]));
     });
     unawaited(
       server.whenLocked.then((_) {
-        final current = state.valueOrNull;
+        final current = state.value;
         if (current != null) state = AsyncData(current.copyWith(locked: true));
       }),
     );
@@ -100,7 +106,7 @@ class PhoneImport extends _$PhoneImport {
 
   /// [entry] was imported or discarded on the TV.
   void handled(PhoneEntry entry) {
-    final current = state.valueOrNull;
+    final current = state.value;
     if (current == null) return;
     _server?.handled();
     state = AsyncData(current.copyWith(entries: current.entries.where((e) => e != entry).toList()));
