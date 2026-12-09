@@ -82,7 +82,7 @@ jobs:
           generated-code: ${{ inputs.generated-code }}
 
       - name: Set up the signing key
-        if: inputs.release
+        if: inputs.release && secrets.ANDROID_SIGNING_KEY != ''
         env:
           SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
           STORE_PASSWORD: ${{ secrets.ANDROID_SIGNING_STORE_PASSWORD }}
