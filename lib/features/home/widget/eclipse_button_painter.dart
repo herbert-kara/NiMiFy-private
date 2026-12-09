@@ -1027,6 +1027,46 @@ class _Ctx {
 // The NiMiFy mark, traced from assets/images/logo.svg, in its 64 x 64 units, in three parts: the
 // left bar, the stroke across the middle and the right bar
 
+Path _svgPath(String d) {
+  final path = Path();
+  final tokens = RegExp(r'[MCLVHZ]|-?\d*\.?\d+').allMatches(d).map((m) => m.group(0)!).toList();
+  var i = 0;
+  var cmd = '';
+  var x = 0.0;
+  var y = 0.0;
+  double n() => double.parse(tokens[i++]);
+  while (i < tokens.length) {
+    if (RegExp('[A-Z]').hasMatch(tokens[i])) cmd = tokens[i++];
+    switch (cmd) {
+      case 'M':
+        x = n();
+        y = n();
+        path.moveTo(x, y);
+        cmd = 'L';
+      case 'L':
+        x = n();
+        y = n();
+        path.lineTo(x, y);
+      case 'H':
+        x = n();
+        path.lineTo(x, y);
+      case 'V':
+        y = n();
+        path.lineTo(x, y);
+      case 'C':
+        final x1 = n();
+        final y1 = n();
+        final x2 = n();
+        final y2 = n();
+        x = n();
+        y = n();
+        path.cubicTo(x1, y1, x2, y2, x, y);
+      case 'Z':
+        path.close();
+    }
+  }
+  return path;
+}
 abstract final class _NimifyMark {
   /// The mark's outline, scaled to fill the 64 x 64 logo box.
   static final ink = _svgPath(
