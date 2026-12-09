@@ -36,6 +36,7 @@ on:
 env:
   CHANNEL: ${{ inputs.channel }}
   SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+  HAS_ANDROID_SIGNING: ${{ secrets.ANDROID_SIGNING_KEY != '' }}
 
 jobs:
   build:
@@ -82,7 +83,7 @@ jobs:
           generated-code: ${{ inputs.generated-code }}
 
       - name: Set up the signing key
-        if: inputs.release && secrets.ANDROID_SIGNING_KEY != ''
+        if: inputs.release && env.HAS_ANDROID_SIGNING == 'true'
         env:
           SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
           STORE_PASSWORD: ${{ secrets.ANDROID_SIGNING_STORE_PASSWORD }}

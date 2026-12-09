@@ -42,6 +42,8 @@ jobs:
     continue-on-error: true
     env:
       USE_SIGNPATH: ${{ inputs.release && vars.SIGNPATH_SIGNING_POLICY_SLUG != '' }}
+      HAS_AZURE_SIGNING: ${{ secrets.AZURE_SIGNING_ENDPOINT != '' }}
+      HAS_WINDOWS_PFX: ${{ secrets.WINDOWS_SIGNING_KEY != '' }}
     permissions:
       contents: read
       # signpath/github-action-submit-signing-request reads the uploaded artifacts.
@@ -58,7 +60,7 @@ jobs:
           generated-code: true
 
       - name: Configure code signing
-        if: inputs.release && (secrets.AZURE_SIGNING_ENDPOINT != '' || secrets.WINDOWS_SIGNING_KEY != '')
+        if: inputs.release && (env.HAS_AZURE_SIGNING == 'true' || env.HAS_WINDOWS_PFX == 'true')
         env:
           AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
           AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
