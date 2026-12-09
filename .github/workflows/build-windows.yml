@@ -275,7 +275,7 @@ jobs:
           dart run sentry_dart_plugin
 
       - name: Upload the artifact
-        if: inputs.release
+        if: inputs.release && env.WINDOWS_SIGN_BACKEND
         uses: actions/upload-artifact@v6
         with:
           name: windows
